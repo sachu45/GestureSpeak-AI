@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hand Signal → Words (Live)</title>
+  <style>
+    :root { --bg:#0b1220; --card:#111a2b; --muted:#8aa2c0; --accent:#4f8cff; --ok:#16a34a; --warn:#f59e0b; --err:#ef4444; }
+    *{box-sizing:border-box}
+    body{margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,Inter,Ubuntu,"Helvetica Neue",Arial,sans-serif; background:linear-gradient(180deg,#0b1220,#0a1020 40%,#0b1220); color:#e8f0ff}
+    .wrap{max-width:1100px; margin:32px auto; padding:0 16px}
+    .title{font-size:clamp(22px,3.5vw,36px); font-weight:800; letter-spacing:.3px; display:flex; align-items:center; gap:10px}
+    .title span.badge{font-size:12px; font-weight:700; background:linear-gradient(135deg,var(--accent),#6aa7ff); color:#06142e; padding:5px 9px; border-radius:999px}
+    .grid{display:grid; grid-template-columns:1.1fr .9fr; gap:18px}
+    .panel{background:linear-gradient(180deg,rgba(255,255,255,.03),rgba(255,255,255,.0)); border:1px solid rgba(255,255,255,.06); border-radius:18px; padding:14px; box-shadow:0 10px 30px rgba(0,0,0,.35)}
+    .videoWrap{position:relative; width:100%; aspect-ratio:4/3; border-radius:14px; overflow:hidden; background:#040816}
+    video, canvas{position:absolute; inset:0; width:100%; height:100%;}
+    canvas{pointer-events:none}
+    .row{display:flex; gap:10px; align-items:center; flex-wrap:wrap}
+    .controls{display:flex; gap:10px; flex-wrap:wrap; margin:10px 0}
+    .btn{cursor:pointer; border:1px solid rgba(255,255,255,.12); background:#0f1730; color:#e8f0ff; padding:10px 14px; border-radius:12px; font-weight:700; transition:.2s;}
+    .btn:hover{transform:translateY(-1px); box-shadow:0 6px 20px rgba(0,0,0,.25)}
+    .btn.primary{background:linear-gradient(135deg,var(--accent),#7db2ff); color:#06142e; border:none}
+    .btn.ghost{background:transparent}
+    .kpi{display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:6px}
+    .card{background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08); border-radius:14px; padding:12px}
+    .label{color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.12em}
+    .value{font-size:22px; font-weight:800}
+    .pill{display:inline-flex; align-items:center; gap:8px; padding:7px 10px; border-radius:999px; font-size:12px; border:1px solid rgba(255,255,255,.12)}
+    .ok{background:rgba(22,163,74,.12); border-color:rgba(22,163,74,.3)}
+    .warn{background:rgba(245,158,11,.12); border-color:rgba(245,158,11,.35)}
+    .err{background:rgba(239,68,68,.12); border-color:rgba(239,68,68,.35)}
+    .sentence{width:100%; min-height:90px; resize:vertical; padding:12px; border-radius:12px; background:#0c1531; color:#e8f0ff; border:1px solid rgba(255,255,255,.12)}
+    .helper{color:var(--muted); font-size:13px}
+    .footer{opacity:.8; font-size:12px; text-align:center; margin-top:14px}
+    .legend{display:flex; flex-wrap:wrap; gap:8px;}
+    .legend>div{background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.12); padding:6px 10px; border-radius:999px; font-size:12px}
+  </style>
+  <!-- MediaPipe (legacy) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+</head>
+<body>
+  <div class="wrap">
+    <div class="title">🚀 GestureSpeak AI <span class="badge">Live</span></div><p class="helper">Real-time hand gesture recognition using MediaPipe and Computer Vision</p>
+    <p class="helper">Grant webcam permission. Make clear hand signs toward the camera. Works best with good lighting and a plain background.
+    </p>
+
+    <div class="grid">
+      <!-- Left: webcam & overlay -->
+      <div class="panel">
+        <div class="videoWrap">
+          <video id="video" playsinline></video>
+          <canvas id="overlay"></canvas>
+        </div>
+        <div class="controls">
+          <button id="startBtn" class="btn primary">Start Camera</button>
+          <button id="stopBtn" class="btn ghost">Stop</button>
+          <label class="pill"><input type="checkbox" id="autoAdd" checked style="accent-color:#4f8cff"> Auto‑add words</label>
+          <label class="pill"><input type="checkbox" id="drawLandmarks" checked style="accent-color:#4f8cff"> Show landmarks</label>
+        </div>
+        <div class="legend">
+          <div>✋ Open palm → "HELLO"</div>
+          <div>👊 Fist → "YES"</div>
+          <div>🫵 Pointing → "POINT"</div>
+        </div>
+      </div>
+
+      <!-- Right: status & transcript -->
+      <div class="panel">
+        <div class="kpi">
+          <div class="card"><div class="label">Detected</div><div class="value" id="gesture">—</div></div>
+          <div class="card"><div class="label">Stability</div><div class="value" id="stability">0%</div></div>
+          <div class="card"><div class="label">Hands</div><div class="value" id="hands">0</div></div>
+        </div>
+        <div style="margin:12px 0" class="row">
+          <button class="btn" id="addWord">Add word</button>
+          <button class="btn" id="backspace">Backspace</button>
+          <button class="btn" id="clear">Clear</button>
+          <button class="btn" id="copy">Copy</button>
+        </div>
+        <textarea id="sentence" class="sentence" placeholder="Recognized words will appear here…"></textarea>
+        <p class="helper">Tip: Hold a gesture steady for ~0.5–1s to auto‑append when enabled.</p>
+      </div>
+    </div>
+
+    
+<div style="margin-top:15px" class="panel">
+<h2>Project Features</h2>
+<div class="legend">
+<div>✓ Real-time Detection</div>
+<div>✓ MediaPipe AI Model</div>
+<div>✓ Browser-based Processing</div>
+<div>✓ No Installation Required</div>
+</div>
+<p style="margin-top:12px">
+GestureSpeak AI is a computer vision application that detects hand gestures through a webcam and converts them into meaningful words in real time using MediaPipe Hand Tracking.
+</p>
+</div>
+
+<div class="footer">Developed by Sarrvesh J R © 2026<br>Built with MediaPipe Hands
+
+    </div>
+  </div>
+
+<script>
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('overlay');
+  const ctx = canvas.getContext('2d');
+  const gestureEl = document.getElementById('gesture');
+  const stabilityEl = document.getElementById('stability');
+  const handsEl = document.getElementById('hands');
+  const startBtn = document.getElementById('startBtn');
+  const stopBtn = document.getElementById('stopBtn');
+  const addWordBtn = document.getElementById('addWord');
+  const backspaceBtn = document.getElementById('backspace');
+  const clearBtn = document.getElementById('clear');
+  const copyBtn = document.getElementById('copy');
+  const sentence = document.getElementById('sentence');
+  const autoAdd = document.getElementById('autoAdd');
+  const drawLandmarks = document.getElementById('drawLandmarks');
+
+  let camera = null;
+  let lastGesture = '—';
+  let stableFrames = 0;
+  const STABLE_THRESHOLD = 8; // frames needed before we accept a gesture
+  let running = false;
+
+  function setCanvasSize() {
+    const rect = video.getBoundingClientRect();
+    canvas.width = rect.width * devicePixelRatio;
+    canvas.height = rect.height * devicePixelRatio;
+    ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+  }
+  window.addEventListener('resize', setCanvasSize);
+
+  // --- Utility functions for gesture logic ---
+  const TIP = { THUMB:4, INDEX:8, MIDDLE:12, RING:16, PINKY:20 };
+  const PIP = { INDEX:6, MIDDLE:10, RING:14, PINKY:18 };
+  const MCP = { INDEX:5, MIDDLE:9, RING:13, PINKY:17 };
+
+  function dist(a,b){const dx=a.x-b.x, dy=a.y-b.y; return Math.hypot(dx,dy);} 
+
+  function isFingerExtended(landmarks, tipIdx, pipIdx){
+    return landmarks[tipIdx].y < landmarks[pipIdx].y; // y goes downwards in image coords
+  }
+
+  function thumbUpDown(landmarks, handedness){
+    // Up if thumb tip above IP, Down if below. Rough heuristic.
+    const tip = landmarks[4];
+    const ip = landmarks[3];
+    if (tip.y < ip.y - 0.02) return 'UP';
+    if (tip.y > ip.y + 0.02) return 'DOWN';
+    return 'SIDE';
+  }
+
+  function fingersState(landmarks){
+    return {
+      index: isFingerExtended(landmarks, TIP.INDEX, PIP.INDEX),
+      middle: isFingerExtended(landmarks, TIP.MIDDLE, PIP.MIDDLE),
+      ring: isFingerExtended(landmarks, TIP.RING, PIP.RING),
+      pinky: isFingerExtended(landmarks, TIP.PINKY, PIP.PINKY),
+    };
+  }
+
+  
+function classifyGesture(landmarks, handedness){
+  if (!landmarks) return '—';
+
+  const f = fingersState(landmarks);
+  const allExtended = f.index && f.middle && f.ring && f.pinky;
+  const noneExtended = !f.index && !f.middle && !f.ring && !f.pinky;
+
+  if (allExtended) return "HELLO";
+  if (noneExtended) return "YES";
+  if (f.index && !f.middle && !f.ring && !f.pinky) return "POINT";
+
+  return "—";
+}
+
+
+  function updateStableGesture(current){
+    if (current === lastGesture){
+      stableFrames = Math.min(stableFrames+1, STABLE_THRESHOLD+10);
+    } else {
+      lastGesture = current;
+      stableFrames = 1;
+    }
+    const pct = Math.round(Math.min(100, (stableFrames/STABLE_THRESHOLD)*100));
+    stabilityEl.textContent = pct + '%';
+    gestureEl.textContent = current;
+
+    if (autoAdd.checked && current !== '—' && stableFrames === STABLE_THRESHOLD){
+      sentence.value += (sentence.value && !sentence.value.endsWith(' ')? ' ' : '') + current;
+    }
+  }
+
+  function draw(hands){
+    const w = canvas.width / devicePixelRatio, h = canvas.height / devicePixelRatio;
+    ctx.clearRect(0,0,w,h);
+    if (!hands || !hands.multiHandLandmarks) return;
+
+    handsEl.textContent = hands.multiHandLandmarks.length;
+
+    hands.multiHandLandmarks.forEach((lm, i) => {
+      if (drawLandmarks.checked){
+        drawConnectors(ctx, lm, HAND_CONNECTIONS, {color:'#7db2ff', lineWidth:3});
+        drawLandmarksFn(ctx, lm, {color:'#c9e7ff', lineWidth:1, radius:2.2});
+      }
+    });
+  }
+
+  // alias to avoid shadowing imported drawLandmarks from MediaPipe
+  const drawLandmarksFn = window.drawLandmarks;
+
+  // --- MediaPipe setup ---
+  const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+  hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.65,
+    minTrackingConfidence: 0.6
+  });
+
+  hands.onResults((results) => {
+    setCanvasSize();
+    draw(results);
+
+    const lm = results.multiHandLandmarks && results.multiHandLandmarks[0];
+    const handedness = results.multiHandedness && results.multiHandedness[0] ? results.multiHandedness[0].label : 'Right';
+    const g = lm ? classifyGesture(lm, handedness) : '—';
+    updateStableGesture(g);
+  });
+
+  async function start(){
+    if (running) return;
+    running = true;
+    // Start camera stream
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'user', width:{ideal:640}, height:{ideal:480}}, audio:false});
+    video.srcObject = stream;
+    await video.play();
+    setCanvasSize();
+
+    camera = new Camera(video, {
+      onFrame: async () => {
+        await hands.send({image: video});
+      },
+      width: 640,
+      height: 480
+    });
+    camera.start();
+  }
+
+  function stop(){
+    running = false;
+    if (camera) camera.stop();
+    const stream = video.srcObject; 
+    if (stream){
+      stream.getTracks().forEach(t => t.stop());
+      video.srcObject = null;
+    }
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    handsEl.textContent = '0';
+    gestureEl.textContent = '—';
+    stabilityEl.textContent = '0%';
+  }
+
+  // --- UI handlers ---
+  startBtn.addEventListener('click', start);
+  stopBtn.addEventListener('click', stop);
+  addWordBtn.addEventListener('click', ()=>{
+    if (lastGesture && lastGesture !== '—'){
+      sentence.value += (sentence.value && !sentence.value.endsWith(' ')? ' ' : '') + lastGesture;
+    }
+  });
+  backspaceBtn.addEventListener('click', ()=>{
+    sentence.value = sentence.value.trimEnd();
+    const parts = sentence.value.split(' ');
+    parts.pop();
+    sentence.value = parts.join(' ');
+  });
+  clearBtn.addEventListener('click', ()=> sentence.value='');
+  copyBtn.addEventListener('click', async ()=>{
+    try{ await navigator.clipboard.writeText(sentence.value); copyBtn.textContent='Copied!'; setTimeout(()=>copyBtn.textContent='Copy',1000);}catch(e){ alert('Copy failed'); }
+  });
+
+  // Auto-start on load (will prompt for camera permission)
+  // Comment the next line if you prefer manual start
+  // start();
+</script>
+</body>
+</html>
